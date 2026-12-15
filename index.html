@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Iron filings</title>
+<meta name="claude:search" content="An interactive magnetic field toy. Drag red and blue magnet poles around and thousands of tiny iron filings swing to follow the field lines, like the classic science-class demo. Tap empty space to add more poles, flip their polarity, or reset. Similar to a physics sandbox or magnetic field visualizer.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  --bg:#d9e1e6; --ink:#1b2b38; --muted:#4a5d6b; --panel:#eef2f5; --line:#b4c2cc;
+  --north:#d2452f; --south:#2c6fb7;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#13202a; --ink:#cfdbe3; --muted:#8fa3b1; --panel:#1b2b37; --line:#2f4454;
+    --north:#ee6a52; --south:#5aa0e6;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#13202a; --ink:#cfdbe3; --muted:#8fa3b1; --panel:#1b2b37; --line:#2f4454;
+  --north:#ee6a52; --south:#5aa0e6;
+}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+  font-family:"Avenir Next","Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden}
+#stage{position:relative;height:100%;width:100%}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+.head{position:absolute;left:20px;top:16px;right:20px;pointer-events:none;max-width:34ch}
+h1{margin:0 0 4px;font-size:1.5rem;font-weight:700;letter-spacing:-.01em}
+.head p{margin:0;font-size:.95rem;line-height:1.45;color:var(--muted)}
+.bar{position:absolute;left:0;right:0;bottom:16px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 16px}
+button{font:inherit;font-size:.95rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;padding:10px 16px;cursor:pointer;min-height:44px}
+button:hover{border-color:var(--muted)}
+button:focus-visible{outline:2px solid var(--south);outline-offset:2px}
+button:active{transform:translateY(1px)}
+#hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;
+  color:var(--muted);font-size:1.05rem;text-align:center;padding:0 24px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" aria-label="Iron filings magnetic field. Drag the poles to move them."></canvas>
+  <div class="head">
+    <h1>Iron filings</h1>
+    <p>Drag a pole and watch the field follow. Tap empty space to add another.</p>
+  </div>
+  <div id="hint">No poles left. Tap anywhere to add one.</div>
+  <div class="bar">
+    <button id="flip">Flip polarity</button>
+    <button id="del">Remove pole</button>
+    <button id="reset">Reset</button>
+  </div>
+</div>
+<script>
+(function(){
+  var cv=document.getElementById('c'),ctx=cv.getContext('2d'),hint=document.getElementById('hint');
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var W=0,H=0,dpr=1,step=22,cells=[],poles=[],sel=null,dragging=null,first=true;
+  var cs=null;
+
+  function readColors(){
+    var s=getComputedStyle(document.documentElement);
+    cs={ink:s.getPropertyValue('--ink').trim(),north:s.getPropertyValue('--north').trim(),
+        south:s.getPropertyValue('--south').trim(),bg:s.getPropertyValue('--bg').trim()};
+  }
+  function resize(){
+    var r=cv.getBoundingClientRect();
+    var oldW=W,oldH=H;
+    W=r.width;H=r.height;dpr=Math.min(window.devicePixelRatio||1,2);
+    cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+    step=W<600?18:22;
+    cells=[];
+    for(var y=step/2;y<H;y+=step)for(var x=step/2;x<W;x+=step)cells.push({x:x,y:y,cx:1,cy:0});
+    if(first){reset();first=false;}
+    else if(oldW&&oldH){poles.forEach(function(p){p.x=Math.min(W-20,p.x*W/oldW);p.y=Math.min(H-20,p.y*H/oldH);});}
+    readColors();
+  }
+  function reset(){
+    poles=[{x:W*0.35,y:H*0.52,q:1},{x:W*0.65,y:H*0.52,q:-1}];
+    sel=poles[0];update();
+  }
+  function update(){hint.style.display=poles.length?'none':'flex';}
+
+  function field(x,y){
+    var ex=0,ey=0;
+    for(var i=0;i<poles.length;i++){
+      var p=poles[i],dx=x-p.x,dy=y-p.y,r2=dx*dx+dy*dy+600;
+      var f=p.q*8000/(r2*Math.sqrt(r2));
+      ex+=dx*f;ey+=dy*f;
+    }
+    return [ex,ey];
+  }
+
+  function frame(){
+    ctx.clearRect(0,0,W,H);
+    ctx.lineCap='round';ctx.lineWidth=1.7;ctx.strokeStyle=cs.ink;
+    var k=reduce?1:0.2;
+    for(var i=0;i<cells.length;i++){
+      var c=cells[i],e=field(c.x,c.y),s=Math.hypot(e[0],e[1]);
+      if(s>1e-6){
+        var a=Math.atan2(e[1],e[0]);
+        c.cx+=(Math.cos(2*a)-c.cx)*k;c.cy+=(Math.sin(2*a)-c.cy)*k;
+      }
+      var ang=Math.atan2(c.cy,c.cx)/2,sn=Math.min(1,Math.sqrt(s));
+      var len=step*0.78*(0.3+0.7*sn)/2,dx=Math.cos(ang)*len,dy=Math.sin(ang)*len;
+      ctx.globalAlpha=0.18+0.82*sn;
+      ctx.beginPath();ctx.moveTo(c.x-dx,c.y-dy);ctx.lineTo(c.x+dx,c.y+dy);ctx.stroke();
+    }
+    ctx.globalAlpha=1;
+    for(var j=0;j<poles.length;j++){
+      var p=poles[j],col=p.q>0?cs.north:cs.south;
+      ctx.beginPath();ctx.arc(p.x,p.y,15,0,Math.PI*2);ctx.fillStyle=col;ctx.fill();
+      ctx.lineWidth=2;ctx.strokeStyle=cs.bg;ctx.stroke();
+      if(p===sel){ctx.setLineDash([4,4]);ctx.lineWidth=1.5;ctx.strokeStyle=col;
+        ctx.beginPath();ctx.arc(p.x,p.y,22,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);}
+      ctx.strokeStyle='#fff';ctx.lineWidth=2.2;ctx.beginPath();
+      ctx.moveTo(p.x-6,p.y);ctx.lineTo(p.x+6,p.y);
+      if(p.q>0){ctx.moveTo(p.x,p.y-6);ctx.lineTo(p.x,p.y+6);}
+      ctx.stroke();
+    }
+    ctx.strokeStyle=cs.ink;ctx.lineWidth=1.7;
+    requestAnimationFrame(frame);
+  }
+
+  function pos(e){var r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};}
+  cv.addEventListener('pointerdown',function(e){
+    var m=pos(e),hit=null,best=30;
+    poles.forEach(function(p){var d=Math.hypot(p.x-m.x,p.y-m.y);if(d<best){best=d;hit=p;}});
+    if(!hit){
+      if(poles.length>=8)return;
+      var last=poles[poles.length-1];
+      hit={x:m.x,y:m.y,q:last?-last.q:1};poles.push(hit);
+    }
+    sel=hit;dragging=hit;update();
+    cv.setPointerCapture(e.pointerId);cv.classList.add('drag');
+  });
+  cv.addEventListener('pointermove',function(e){
+    if(!dragging)return;var m=pos(e);
+    dragging.x=Math.max(0,Math.min(W,m.x));dragging.y=Math.max(0,Math.min(H,m.y));
+  });
+  function end(){dragging=null;cv.classList.remove('drag');}
+  cv.addEventListener('pointerup',end);
+  cv.addEventListener('pointercancel',end);
+
+  document.getElementById('flip').onclick=function(){if(sel)sel.q*=-1;};
+  document.getElementById('del').onclick=function(){
+    if(!sel)return;poles=poles.filter(function(p){return p!==sel;});
+    sel=poles[poles.length-1]||null;update();
+  };
+  document.getElementById('reset').onclick=reset;
+
+  window.addEventListener('resize',resize);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',readColors);
+  resize();frame();
+})();
+</script>
+</body>
+</html>
